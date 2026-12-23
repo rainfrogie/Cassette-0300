@@ -166,4 +166,682 @@
       max-width: 90vw; text-align: center;
     }
     .drag-tip {
-      position: fixed; bottom: 62px; left: 50%; transform: translateX
+      position: fixed; bottom: 62px; left: 50%; transform: translateX(-50%);
+      z-index: 15; font-size: 0.7rem; color: rgba(255,255,255,0.45); pointer-events: none;
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="canvas-container"></div>
+  <div class="scanlines"></div>
+  <div class="vignette"></div>
+  <div id="flash-overlay"></div>
+
+  <!-- Glass crack SVG overlay -->
+  <svg id="crack-overlay" viewBox="0 0 800 600" preserveAspectRatio="none">
+    <path d="M400 280 L320 190 L260 210 M400 280 L470 150 L540 120 M400 280 L520 330 L640 360 M400 280 L340 390 L220 460 M400 280 L410 80 M400 280 L390 520 M400 280 L180 290"
+          stroke="rgba(255,255,255,0.78)" stroke-width="2.5" fill="none"/>
+    <path d="M400 280 L360 250 L375 310 L435 305 L425 255 Z"
+          stroke="rgba(255,255,255,0.55)" stroke-width="1.5" fill="rgba(255,255,255,0.06)"/>
+  </svg>
+
+  <!-- Jumpscare SVG -->
+  <div id="jumpscare-overlay">
+    <svg viewBox="0 0 400 400">
+      <rect width="400" height="400" fill="#090000"/>
+      <ellipse cx="200" cy="200" rx="125" ry="165" fill="#e8dfd6" opacity="0.95"/>
+      <ellipse cx="200" cy="205" rx="115" ry="155" fill="#1a0909" opacity="0.35"/>
+      <ellipse cx="148" cy="165" rx="28" ry="42" fill="#000"/>
+      <circle cx="148" cy="170" r="6" fill="#ff2a2a"/>
+      <ellipse cx="252" cy="165" rx="28" ry="42" fill="#000"/>
+      <circle cx="252" cy="170" r="6" fill="#ff2a2a"/>
+      <path d="M135 265 Q200 355 265 265 Q200 290 135 265 Z" fill="#000"/>
+      <path d="M160 278 L168 300 M190 282 L195 312 M220 280 L225 308" stroke="#dcd0c8" stroke-width="5"/>
+    </svg>
+  </div>
+
+  <!-- Start Screen -->
+  <div id="start-screen" class="full-screen">
+    <h1 class="title">CA TRỰC 03:00</h1>
+    <div class="subtitle">
+      Trạm Phát Sóng Đèo Sương (3D).<br/>
+      Lúc 02:58, điện thoại nội bộ từ Cabin số 4 — vốn đã bị niêm phong 12 năm — bất ngờ đổ chuông.
+      Hãy xoay góc nhìn, kiểm tra thiết bị và sống sót đến bình minh.
+    </div>
+    <button class="btn" id="btn-start">BẮT ĐẦU CA TRỰC</button>
+    <div class="toggle-row">
+      <label><input type="checkbox" id="opt-safe" /> Giảm Jumpscare</label>
+      <label><input type="checkbox" id="opt-mute" /> Tắt Âm Thanh</label>
+    </div>
+  </div>
+
+  <!-- Ending Screen -->
+  <div id="end-screen" class="full-screen hidden">
+    <h1 class="title" id="end-title">KẾT THÚC</h1>
+    <div class="subtitle" id="end-desc"></div>
+    <button class="btn" id="btn-restart">CHƠI LẠI TỪ ĐẦU</button>
+  </div>
+
+  <!-- HUD -->
+  <div id="hud-top">
+    <div class="hud-pill">
+      <span id="clock-text">02:58</span>
+      <span id="stage-text" style="color:var(--crt)">MÀN 1/3</span>
+    </div>
+    <div class="hud-pill" id="danger-badge">⚠ CÓ VẬT THỂ GẦN</div>
+    <div class="hud-pill">
+      <button class="hud-btn" id="btn-hint">Gợi ý</button>
+      <button class="hud-btn" id="btn-mute">🔊</button>
+    </div>
+  </div>
+
+  <div id="hint-toast"></div>
+  <div class="drag-tip">Kéo màn hình để xoay góc nhìn • Chạm vật thể 3D hoặc dùng thanh dưới</div>
+
+  <!-- Bottom Nav -->
+  <div id="hud-bottom">
+    <button class="nav-btn active" data-view="desk">BÀN TRỰC</button>
+    <button class="nav-btn" data-view="radio">RADIO</button>
+    <button class="nav-btn" data-view="breaker">CẦU DAO</button>
+    <button class="nav-btn" data-view="phone" id="nav-phone">ĐIỆN THOẠI</button>
+    <button class="nav-btn" data-view="clues">HỒ SƠ</button>
+  </div>
+
+  <!-- Modal Panel -->
+  <div id="modal-panel">
+    <div class="modal-head">
+      <span class="modal-title" id="modal-title">THIẾT BỊ</span>
+      <button class="close-btn" id="modal-close">✕</button>
+    </div>
+    <div id="modal-body"></div>
+  </div>
+
+  <!-- Three.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+  <script>
+    // ======================== GAME STATE ========================
+    const state = {
+      started: false,
+      ended: false,
+      stage: 1, // 1: Radio, 2: Breaker, 3: Phone
+      freq: 89.2,
+      radioScared: false,
+      secretUnlocked: false,
+      forbiddenTimer: 0,
+      secretCode: "9903",
+      breakers: [false, false, false, false], // Target: ON, OFF, ON, ON (0,2,3 ON)
+      breakerMistakes: 0,
+      entityDist: 3, // 3 far -> 0 at window
+      dangerActive: false,
+      hesitateTimer: 0,
+      muted: false,
+      safeMode: false,
+      clockSec: 2 * 3600 + 58 * 60
+    };
+
+    // ======================== WEB AUDIO ENGINE ========================
+    let audioCtx = null, staticGain = null, windGain = null;
+    function initAudio() {
+      if (audioCtx) return;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AC();
+
+      // White noise buffer for radio static & wind
+      const bufSize = audioCtx.sampleRate * 2;
+      const noiseBuf = audioCtx.createBuffer(1, bufSize, audioCtx.sampleRate);
+      const data = noiseBuf.getChannelData(0);
+      for (let i = 0; i < bufSize; i++) data[i] = Math.random() * 2 - 1;
+
+      const windSrc = audioCtx.createBufferSource();
+      windSrc.buffer = noiseBuf; windSrc.loop = true;
+      const windFilter = audioCtx.createBiquadFilter();
+      windFilter.type = "lowpass"; windFilter.frequency.value = 320;
+      windGain = audioCtx.createGain(); windGain.gain.value = state.muted ? 0 : 0.05;
+      windSrc.connect(windFilter).connect(windGain).connect(audioCtx.destination);
+      windSrc.start();
+
+      const staticSrc = audioCtx.createBufferSource();
+      staticSrc.buffer = noiseBuf; staticSrc.loop = true;
+      const staticFilter = audioCtx.createBiquadFilter();
+      staticFilter.type = "bandpass"; staticFilter.frequency.value = 1800;
+      staticGain = audioCtx.createGain(); staticGain.gain.value = 0;
+      staticSrc.connect(staticFilter).connect(staticGain).connect(audioCtx.destination);
+      staticSrc.start();
+    }
+
+    function playTone(freq, dur = 0.15, type = "sine", vol = 0.12) {
+      if (state.muted || !audioCtx) return;
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = type; osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      g.gain.setValueAtTime(vol, audioCtx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+      osc.connect(g).connect(audioCtx.destination);
+      osc.start(); osc.stop(audioCtx.currentTime + dur);
+    }
+
+    function playScreech() {
+      if (state.muted || !audioCtx) return;
+      const now = audioCtx.currentTime;
+      [620, 880, 1240].forEach(f => {
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(f, now);
+        osc.frequency.exponentialRampToValueAtTime(f * 0.25, now + 0.6);
+        g.gain.setValueAtTime(0.14, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+        osc.connect(g).connect(audioCtx.destination);
+        osc.start(now); osc.stop(now + 0.65);
+      });
+    }
+
+    function playSwitchClick() { playTone(160, 0.06, "square", 0.09); }
+    function playRing() {
+      playTone(440, 0.22, "sine", 0.08);
+      setTimeout(() => playTone(560, 0.22, "sine", 0.08), 240);
+    }
+
+    // ======================== 3D SCENE (THREE.JS) ========================
+    const container = document.getElementById("canvas-container");
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x05080b);
+    scene.fog = new THREE.FogExp2(0x080d12, 0.085);
+
+    const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 50);
+    camera.position.set(0, 1.45, 2.2);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    container.appendChild(renderer.domElement);
+
+    // Lights
+    const ambient = new THREE.AmbientLight(0x1b2630, 0.7);
+    scene.add(ambient);
+
+    const lampLight = new THREE.PointLight(0xffb347, 1.9, 9);
+    lampLight.position.set(-0.9, 1.65, 0.5);
+    scene.add(lampLight);
+
+    const crtLight = new THREE.PointLight(0x6dffb3, 1.2, 5);
+    crtLight.position.set(0, 1.25, 0.6);
+    scene.add(crtLight);
+
+    // Room floor & walls
+    const matDark = new THREE.MeshStandardMaterial({ color: 0x161b20, roughness: 0.9 });
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(8, 8), matDark);
+    floor.rotation.x = -Math.PI / 2; scene.add(floor);
+
+    const desk = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.12, 1.4), new THREE.MeshStandardMaterial({ color: 0x261d17 }));
+    desk.position.set(0, 0.85, 0.35); scene.add(desk);
+
+    // Window frame in front
+    const wallLeft = new THREE.Mesh(new THREE.BoxGeometry(2.2, 3.2, 0.2), matDark);
+    wallLeft.position.set(-2.5, 1.6, -0.55); scene.add(wallLeft);
+    const wallRight = new THREE.Mesh(new THREE.BoxGeometry(2.2, 3.2, 0.2), matDark);
+    wallRight.position.set(2.5, 1.6, -0.55); scene.add(wallRight);
+    const wallBottom = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.0, 0.2), matDark);
+    wallBottom.position.set(0, 0.5, -0.55); scene.add(wallBottom);
+    const wallTop = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.7, 0.2), matDark);
+    wallTop.position.set(0, 2.85, -0.55); scene.add(wallTop);
+
+    // Trees outside in fog
+    for (let i = -3; i <= 3; i++) {
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 4.5, 6), new THREE.MeshStandardMaterial({ color: 0x0b1014 }));
+      trunk.position.set(i * 1.4 + (i % 2) * 0.3, 2, -6 - Math.abs(i) * 0.8);
+      scene.add(trunk);
+    }
+
+    // Distant entity silhouette 3D
+    const entityGroup = new THREE.Group();
+    const entMat = new THREE.MeshBasicMaterial({ color: 0x020202 });
+    const entBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.26, 1.25, 4, 8), entMat);
+    entBody.position.y = 1.1; entityGroup.add(entBody);
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2a2a });
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.03), eyeMat);
+    eyeL.position.set(-0.08, 1.62, 0.23); entityGroup.add(eyeL);
+    const eyeR = new THREE.Mesh(new THREE.SphereGeometry(0.03), eyeMat);
+    eyeR.position.set(0.08, 1.62, 0.23); entityGroup.add(eyeR);
+    entityGroup.position.set(0, 0, -7.5);
+    scene.add(entityGroup);
+
+    // Interactive 3D Props
+    const interactables = [];
+
+    // 1. Radio
+    const radioMesh = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.38, 0.35), new THREE.MeshStandardMaterial({ color: 0x2c3330 }));
+    radioMesh.position.set(-0.95, 1.1, 0.45);
+    radioMesh.userData = { view: "radio" };
+    scene.add(radioMesh); interactables.push(radioMesh);
+
+    // 2. CRT Monitor
+    const crtMesh = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.52, 0.55), new THREE.MeshStandardMaterial({ color: 0x1a2221 }));
+    crtMesh.position.set(0, 1.17, 0.3);
+    crtMesh.userData = { view: "clues" };
+    scene.add(crtMesh); interactables.push(crtMesh);
+    const screenGlow = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.38), new THREE.MeshBasicMaterial({ color: 0x1b4d36 }));
+    screenGlow.position.set(0, 1.19, 0.58);
+    scene.add(screenGlow);
+
+    // 3. Phone
+    const phoneMesh = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.2, 0.34), new THREE.MeshStandardMaterial({ color: 0x451a1a }));
+    phoneMesh.position.set(0.95, 1.01, 0.48);
+    phoneMesh.userData = { view: "phone" };
+    scene.add(phoneMesh); interactables.push(phoneMesh);
+
+    // 4. Breaker box on left wall
+    const breakerMesh = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.65, 0.48), new THREE.MeshStandardMaterial({ color: 0x3b4248 }));
+    breakerMesh.position.set(-1.45, 1.45, -0.3);
+    breakerMesh.userData = { view: "breaker" };
+    scene.add(breakerMesh); interactables.push(breakerMesh);
+
+    // Camera Drag Controls (Desktop + Mobile)
+    let yaw = 0, pitch = -0.05, isDragging = false, lastX = 0, lastY = 0;
+    let targetYaw = 0, targetPitch = -0.05;
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+
+    function onPointerDown(e) {
+      if (e.target.closest("#modal-panel") || e.target.closest("#hud-bottom") || e.target.closest("#hud-top") || e.target.closest(".full-screen")) return;
+      isDragging = true;
+      lastX = e.clientX; lastY = e.clientY;
+    }
+    function onPointerMove(e) {
+      if (!isDragging) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      lastX = e.clientX; lastY = e.clientY;
+      targetYaw = Math.max(-0.9, Math.min(0.9, targetYaw - dx * 0.0045));
+      targetPitch = Math.max(-0.45, Math.min(0.35, targetPitch - dy * 0.0035));
+    }
+    function onPointerUp(e) {
+      if (!isDragging) return;
+      isDragging = false;
+      if (Math.abs(e.clientX - lastX) < 6 && Math.abs(e.clientY - lastY) < 6) {
+        pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+        pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+        raycaster.setFromCamera(pointer, camera);
+        const hits = raycaster.intersectObjects(interactables);
+        if (hits.length > 0) openView(hits[0].object.userData.view);
+      }
+    }
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // ======================== EFFECTS & JUMPSCARE ========================
+    function triggerJumpscare(withCrack = false) {
+      if (!state.safeMode) {
+        const js = document.getElementById("jumpscare-overlay");
+        const fl = document.getElementById("flash-overlay");
+        js.classList.add("active");
+        fl.style.opacity = "0.85";
+        document.body.classList.add("shake");
+        playScreech();
+        setTimeout(() => fl.style.opacity = "0", 120);
+        setTimeout(() => {
+          js.classList.remove("active");
+          document.body.classList.remove("shake");
+        }, 620);
+      } else {
+        const fl = document.getElementById("flash-overlay");
+        fl.style.background = "#400"; fl.style.opacity = "0.4";
+        playTone(180, 0.3, "sawtooth", 0.08);
+        setTimeout(() => { fl.style.opacity = "0"; fl.style.background = "#fff"; }, 220);
+      }
+      if (withCrack) {
+        const c = document.getElementById("crack-overlay");
+        c.style.opacity = "1";
+        setTimeout(() => c.style.opacity = "0.35", 1600);
+      }
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("hint-toast");
+      el.textContent = msg; el.style.display = "block";
+      setTimeout(() => el.style.display = "none", 3600);
+    }
+
+    // ======================== UI PANELS ========================
+    const modal = document.getElementById("modal-panel");
+    const modalTitle = document.getElementById("modal-title");
+    const modalBody = document.getElementById("modal-body");
+
+    function closeModal() {
+      modal.classList.remove("open");
+      if (staticGain) staticGain.gain.value = 0;
+      document.querySelectorAll(".nav-btn").forEach(b => b.classList.remove("active"));
+      document.querySelector('[data-view="desk"]').classList.add("active");
+    }
+    document.getElementById("modal-close").onclick = closeModal;
+
+    function openView(view) {
+      if (!state.started || state.ended) return;
+      document.querySelectorAll(".nav-btn").forEach(b => b.classList.remove("active"));
+      const btn = document.querySelector(`[data-view="${view}"]`);
+      if (btn) btn.classList.add("active");
+
+      if (view === "desk") {
+        targetYaw = 0; targetPitch = -0.05;
+        closeModal();
+        return;
+      }
+
+      if (view === "radio") {
+        targetYaw = 0.45; targetPitch = -0.15;
+        modalTitle.textContent = "RADIO DÒ SÓNG (MÀN 1)";
+        modalBody.innerHTML = `
+          <div class="freq-display" id="freq-val">${state.freq.toFixed(1)} MHz</div>
+          <input type="range" id="freq-slider" min="88.0" max="108.0" step="0.1" value="${state.freq}" />
+          <div class="log-box" id="radio-log">Xoay núm tần số để tìm tín hiệu từ Cabin 4...</div>
+          ${state.stage === 1 ? `
+            <div style="font-size:0.8rem;color:#99a;">Nhập mã cửa sổ 4 số tìm được:</div>
+            <input type="text" maxlength="4" id="radio-code" class="input-code" placeholder="----" />
+            <button class="btn" style="width:100%" id="btn-submit-radio">XÁC NHẬN MÃ</button>
+          ` : `<div style="color:var(--crt);text-align:center;">✔ Đã mở khóa Màn 1</div>`}
+        `;
+        modal.classList.add("open");
+
+        const slider = document.getElementById("freq-slider");
+        const valEl = document.getElementById("freq-val");
+        const logEl = document.getElementById("radio-log");
+
+        function updateRadio() {
+          state.freq = parseFloat(slider.value);
+          valEl.textContent = state.freq.toFixed(1) + " MHz";
+          const distAns = Math.abs(state.freq - 94.5);
+          const distBad = Math.abs(state.freq - 103.7);
+
+          if (staticGain && !state.muted) {
+            staticGain.gain.value = Math.min(0.09, Math.max(0.008, distAns * 0.015));
+          }
+
+          if (!state.radioScared && distAns <= 0.6 && distAns > 0.25) {
+            state.radioScared = true;
+            if (staticGain) staticGain.gain.value = 0;
+            logEl.innerHTML = `<span style="color:var(--danger);font-weight:bold;">...IM LẶNG...</span>`;
+            setTimeout(() => {
+              triggerJumpscare(false);
+              logEl.innerHTML = `<span style="color:var(--amber)">[TÍN HIỆU MỞ]:</span> "...Mã mở cửa sổ là <b>0412</b>... Đừng nhìn vào kính..."`;
+            }, 650);
+            return;
+          }
+
+          if (distAns <= 0.25) {
+            logEl.innerHTML = `<span style="color:var(--crt)">[RÕ RÀNG 94.5 MHz]:</span> "Nếu còn sống, nhập <b>0412</b> để mở bảng cầu dao. Kẻ gọi bạn không phải tôi."`;
+          } else if (distBad <= 0.2) {
+            logEl.innerHTML = `<span style="color:var(--danger)">[TẦN SỐ CẤM 103.7]:</span> ĐỪNG NGHE NỮA... (giữ yên 3s)`;
+          } else {
+            logEl.textContent = "Tiếng rè nhiễu sóng... (kiểm tra Hồ sơ để biết tần số)";
+          }
+        }
+        slider.oninput = updateRadio;
+        updateRadio();
+
+        const btnSub = document.getElementById("btn-submit-radio");
+        if (btnSub) {
+          btnSub.onclick = () => {
+            const v = document.getElementById("radio-code").value.trim();
+            if (v === "0412") {
+              playTone(660, 0.2, "sine", 0.12);
+              state.stage = 2;
+              document.getElementById("stage-text").textContent = "MÀN 2/3";
+              showToast("Đã mở khóa Bảng Cầu Dao (Màn 2)!");
+              openView("breaker");
+            } else {
+              playTone(130, 0.3, "sawtooth", 0.12);
+              showToast("Sai mã! Dò lại tần số 94.5 MHz.");
+            }
+          };
+        }
+      }
+
+      if (view === "breaker") {
+        targetYaw = 0.72; targetPitch = 0.05;
+        modalTitle.textContent = "BẢNG CẦU DAO (MÀN 2)";
+        if (state.stage < 2) {
+          modalBody.innerHTML = `<div class="log-box">Bảng cầu dao đang bị khóa. Hãy giải Màn 1 (Radio) trước.</div>`;
+          modal.classList.add("open"); return;
+        }
+        if (state.stage > 2) {
+          modalBody.innerHTML = `<div class="log-box" style="color:var(--crt)">✔ Nguồn điện khẩn cấp đã ổn định. Hãy nghe Điện thoại!</div>`;
+          modal.classList.add("open"); return;
+        }
+        modalBody.innerHTML = `
+          <div class="log-box">Quy tắc bảo trì: Bật <b>[1] ĐÈN SẢNH</b>, Tắt <b>[2] ĐÈN NGOÀI</b>, Bật <b>[3] TẢI MÁY</b> và <b>[4] CỔNG TỪ</b>.</div>
+          <div class="breaker-grid">
+            ${["1. ĐÈN SẢNH", "2. ĐÈN NGOÀI", "3. TẢI MÁY", "4. CỔNG TỪ"].map((name, i) => `
+              <button class="breaker-btn ${state.breakers[i] ? 'on' : ''}" data-i="${i}">
+                ${name}<br/><span>${state.breakers[i] ? 'BẬT' : 'TẮT'}</span>
+              </button>
+            `).join("")}
+          </div>
+          <button class="btn amber" style="width:100%" id="btn-test-breaker">KÍCH HOẠT MẠCH</button>
+        `;
+        modal.classList.add("open");
+
+        modalBody.querySelectorAll(".breaker-btn").forEach(b => {
+          b.onclick = () => {
+            playSwitchClick();
+            const idx = parseInt(b.dataset.i);
+            if (state.dangerActive && idx === 1) {
+              triggerJumpscare(true);
+              state.breakers = [false, false, false, false];
+              state.entityDist = 3;
+              showToast("Bóng đen đã đập vào kính! Bảng mạch reset.");
+              openView("breaker"); return;
+            }
+            state.breakers[idx] = !state.breakers[idx];
+            openView("breaker");
+          };
+        });
+
+        document.getElementById("btn-test-breaker").onclick = () => {
+          const ok = state.breakers[0] && !state.breakers[1] && state.breakers[2] && state.breakers[3];
+          if (ok) {
+            playTone(740, 0.25, "sine", 0.12);
+            state.stage = 3;
+            document.getElementById("stage-text").textContent = "MÀN 3/3";
+            document.getElementById("nav-phone").classList.add("alert");
+            playRing();
+            showToast("ĐIỆN THOẠI CABIN 4 ĐANG ĐỔ CHUÔNG!");
+            openView("phone");
+          } else {
+            state.breakerMistakes++;
+            state.entityDist = Math.max(0, state.entityDist - 1);
+            if (state.breakerMistakes >= 2 || state.entityDist === 0) {
+              triggerJumpscare(true);
+              state.breakerMistakes = 0;
+              state.breakers = [false, false, false, false];
+              state.entityDist = 3;
+              showToast("BẠN BẬT NHẦM! Hắn đang áp sát cửa kính.");
+            } else {
+              playTone(140, 0.3, "square", 0.12);
+              showToast("Mạch chưa đúng! Bóng ngoài sương đang lại gần...");
+            }
+            openView("breaker");
+          }
+        };
+      }
+
+      if (view === "phone") {
+        targetYaw = -0.5; targetPitch = -0.15;
+        modalTitle.textContent = "ĐIỆN THOẠI NỘI BỘ — CABIN 4";
+        if (state.stage < 3) {
+          modalBody.innerHTML = `<div class="log-box">Đường dây đang nhiễu. Hoàn thành Màn 1 & Màn 2 trước.</div>`;
+          modal.classList.add("open"); return;
+        }
+        state.hesitateTimer = 0;
+        modalBody.innerHTML = `
+          <div class="log-box" id="phone-log">
+            <b>[KẺ TRỰC TRƯỚC]:</b> "Tốt lắm! Tôi là Minh, trực ca đêm qua. Chiếc xe biển số <b>29A-0412</b> đang kẹt ngoài đèo, hãy mở cửa ngay!"<br/><br/>
+            <span style="color:#8ba098;">(Đối chiếu lại Hồ Sơ để kiểm tra lời khai...)</span>
+          </div>
+          <button class="btn" style="width:100%;margin-bottom:8px" id="btn-obey">MỞ CỬA CHO HẮN</button>
+          <button class="btn danger" style="width:100%;margin-bottom:8px" id="btn-disconnect">GHI ĐÈ / NGẮT KẾT NỐI</button>
+          <input type="text" maxlength="4" id="secret-input" class="input-code" placeholder="MÃ ẨN (NẾU CÓ)" />
+          <button class="btn amber" style="width:100%" id="btn-secret">GỬI MÃ BÍ MẬT</button>
+        `;
+        modal.classList.add("open");
+
+        document.getElementById("btn-obey").onclick = () => endGame("bad");
+        document.getElementById("btn-disconnect").onclick = () => endGame("true");
+        document.getElementById("btn-secret").onclick = () => {
+          const val = document.getElementById("secret-input").value.trim();
+          if (val === state.secretCode) endGame("secret");
+          else showToast("Mã ẩn không hợp lệ.");
+        };
+      }
+
+      if (view === "clues") {
+        targetYaw = 0; targetPitch = -0.1;
+        modalTitle.textContent = "HỒ SƠ & NHẬT KÝ TRẠM";
+        modalBody.innerHTML = `
+          <div class="clue-item">
+            <b>Nhật ký 1 — Tần số:</b><br/>
+            Kênh cứu hộ khẩn cấp nằm ở <b>94.5 MHz</b>. Tuyệt đối tránh xa tần số cấm <b>103.7 MHz</b>.
+          </div>
+          <div class="clue-item">
+            <b>Nhật ký 2 — Bảng mạch:</b><br/>
+            Để không lộ vị trí cho thứ ngoài sương, luôn <b>TẮT đèn ngoài (số 2)</b>, bật 1, 3, 4.
+          </div>
+          <div class="clue-item">
+            <b>Biên bản niêm phong Cabin 4 (12 năm trước):</b><br/>
+            Nhân viên trực đêm trước là <b>Hùng</b>, không phải Minh. Toàn bộ xe 29A-0412 đã rơi xuống vực từ năm 2014.
+          </div>
+          ${state.secretUnlocked ? `<div class="clue-item" style="border-color:var(--crt);color:var(--crt)"><b>MÃ BÍ MẬT TÌM THẤY:</b> ${state.secretCode}</div>` : ""}
+        `;
+        modal.classList.add("open");
+      }
+    }
+
+    document.querySelectorAll(".nav-btn").forEach(b => {
+      b.onclick = () => openView(b.dataset.view);
+    });
+
+    document.getElementById("btn-hint").onclick = () => {
+      if (state.stage === 1) showToast("Gợi ý: Kéo Radio đến 94.5 MHz để lấy mã 0412.");
+      else if (state.stage === 2) showToast("Gợi ý: Bật cầu dao 1, 3, 4 và TẮT số 2.");
+      else showToast("Gợi ý: Đọc lại Hồ sơ — tên nhân viên trong cuộc gọi bị sai!");
+    };
+
+    document.getElementById("btn-mute").onclick = (e) => {
+      state.muted = !state.muted;
+      e.target.textContent = state.muted ? "🔇" : "🔊";
+      if (windGain) windGain.gain.value = state.muted ? 0 : 0.05;
+      if (staticGain && state.muted) staticGain.gain.value = 0;
+    };
+
+    function endGame(type) {
+      state.ended = true;
+      closeModal();
+      const endScreen = document.getElementById("end-screen");
+      const title = document.getElementById("end-title");
+      const desc = document.getElementById("end-desc");
+
+      if (type === "true") {
+        scene.background = new THREE.Color(0x2a3b47);
+        title.textContent = "TRUE ENDING: BÌNH MINH";
+        title.style.color = "var(--crt)";
+        desc.textContent = "Bạn đã phát hiện lời nói dối của Cabin 4 và ngắt kết nối kịp lúc. Sương mù tan dần khi đội cứu hộ thật tới đón.";
+      } else if (type === "secret") {
+        title.textContent = "SECRET ENDING: TẦN SỐ THỨ 4";
+        title.style.color = "var(--amber)";
+        desc.textContent = "Mã 9903 đã ghi đè toàn bộ trạm phát sóng. Bạn gửi được cảnh báo ngược về 12 năm trước và xóa bỏ lời nguyền Đèo Sương.";
+      } else {
+        triggerJumpscare(true);
+        targetYaw = Math.PI;
+        title.textContent = "BAD ENDING: ĐÃ MỞ CỬA";
+        title.style.color = "var(--danger)";
+        desc.textContent = "Bánh xe không hề có ngoài đèo. Tiếng bước chân dừng lại ngay sau lưng ghế bạn...";
+      }
+      setTimeout(() => endScreen.classList.remove("hidden"), type === "bad" ? 650 : 150);
+    }
+
+    document.getElementById("btn-start").onclick = () => {
+      state.muted = document.getElementById("opt-mute").checked;
+      state.safeMode = document.getElementById("opt-safe").checked;
+      document.getElementById("btn-mute").textContent = state.muted ? "🔇" : "🔊";
+      initAudio();
+      document.getElementById("start-screen").classList.add("hidden");
+      state.started = true;
+    };
+    document.getElementById("btn-restart").onclick = () => location.reload();
+
+    // ======================== MAIN LOOP ========================
+    let lastTime = performance.now();
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = (now - lastTime) / 1000;
+      lastTime = now;
+
+      // Smooth camera look
+      yaw += (targetYaw - yaw) * 0.08;
+      pitch += (targetPitch - pitch) * 0.08;
+      camera.rotation.order = "YXZ";
+      camera.rotation.y = yaw;
+      camera.rotation.x = pitch;
+
+      // Lamp flicker
+      lampLight.intensity = 1.65 + (Math.random() > 0.94 ? -0.9 : Math.sin(now * 0.008) * 0.12);
+
+      // Entity distance outside window
+      const targetZ = state.entityDist === 3 ? -7.5 : state.entityDist === 2 ? -4.8 : state.entityDist === 1 ? -2.8 : -1.2;
+      entityGroup.position.z += (targetZ - entityGroup.position.z) * 0.04;
+
+      if (state.started && !state.ended) {
+        // Clock progression
+        state.clockSec += dt;
+        const hh = String(Math.floor(state.clockSec / 3600) % 24).padStart(2, "0");
+        const mm = String(Math.floor((state.clockSec % 3600) / 60)).padStart(2, "0");
+        document.getElementById("clock-text").textContent = `${hh}:${mm}`;
+
+        // Forbidden frequency 103.7 secret unlock
+        if (Math.abs(state.freq - 103.7) <= 0.2 && !state.secretUnlocked) {
+          state.forbiddenTimer += dt;
+          if (state.forbiddenTimer >= 3) {
+            state.secretUnlocked = true;
+            playTone(880, 0.35, "sawtooth", 0.1);
+            showToast("ĐÃ MỞ KHÓA MÃ BÍ MẬT: 9903 (Xem trong Hồ Sơ)");
+          }
+        } else {
+          state.forbiddenTimer = 0;
+        }
+
+        // Danger indicator in stage 2
+        if (state.stage === 2) {
+          state.dangerActive = Math.sin(now * 0.0012) > 0.65;
+          document.getElementById("danger-badge").style.display = state.dangerActive ? "flex" : "none";
+        } else {
+          document.getElementById("danger-badge").style.display = "none";
+        }
+
+        // Hesitation horror in stage 3
+        if (state.stage === 3 && modal.classList.contains("open") && modalTitle.textContent.includes("ĐIỆN THOẠI")) {
+          state.hesitateTimer += dt;
+          if (state.hesitateTimer > 10) {
+            const log = document.getElementById("phone-log");
+            if (log && !log.innerHTML.includes("SAU LƯNG")) {
+              log.innerHTML += `<br/><br/><span class="aberration" style="color:var(--danger);font-weight:bold;">TÔI ĐANG ĐỨNG SAU LƯNG BẠN.</span>`;
+              lampLight.intensity = 0.25;
+              playTone(110, 0.5, "sawtooth", 0.09);
+            }
+          }
+        }
+      }
+
+      renderer.render(scene, camera);
+    }
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
