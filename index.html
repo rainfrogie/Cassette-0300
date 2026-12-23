@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>CA TRỰC 03:00 — Trạm Phát Sóng Đèo Sương (3D)</title>
+  <style>
+    :root {
+      --bg: #050608;
+      --panel: rgba(10, 14, 18, 0.88);
+      --border: #2a3a45;
+      --crt: #6dffb3;
+      --amber: #ffb347;
+      --danger: #ff3b3b;
+      --text: #dce6e0;
+    }
+    * { box-sizing: border-box; user-select: none; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: var(--bg); color: var(--text);
+      font-family: 'Courier New', Courier, monospace;
+      touch-action: none;
+    }
+    #canvas-container { position: fixed; inset: 0; z-index: 1; }
+
+    /* CRT & Horror Overlays */
+    .scanlines {
+      position: fixed; inset: 0; z-index: 5; pointer-events: none;
+      background: repeating-linear-gradient(
+        0deg,
+        rgba(0,0,0,0.18) 0px, rgba(0,0,0,0.18) 1px,
+        transparent 1px, transparent 3px
+      );
+      opacity: 0.45;
+    }
+    .vignette {
+      position: fixed; inset: 0; z-index: 6; pointer-events: none;
+      background: radial-gradient(circle, transparent 42%, rgba(0,0,0,0.88) 100%);
+    }
+    #flash-overlay {
+      position: fixed; inset: 0; z-index: 40; pointer-events: none;
+      background: #fff; opacity: 0; transition: opacity 0.08s;
+    }
+    #crack-overlay {
+      position: fixed; inset: 0; z-index: 35; pointer-events: none;
+      opacity: 0; transition: opacity 0.3s;
+    }
+    #jumpscare-overlay {
+      position: fixed; inset: 0; z-index: 50; display: none;
+      align-items: center; justify-content: center; background: #090000;
+      pointer-events: none;
+    }
+    #jumpscare-overlay.active { display: flex; }
+    #jumpscare-overlay svg { width: min(92vw, 520px); height: auto; filter: contrast(1.8); }
+
+    .shake { animation: shakeAnim 0.45s cubic-bezier(.36,.07,.19,.97) both; }
+    @keyframes shakeAnim {
+      10%, 90% { transform: translate3d(-4px, 3px, 0); }
+      20%, 80% { transform: translate3d(6px, -5px, 0); }
+      30%, 50%, 70% { transform: translate3d(-9px, 6px, 0); }
+      40%, 60% { transform: translate3d(9px, -6px, 0); }
+    }
+    .aberration { text-shadow: -3px 0 var(--danger), 3px 0 #00f0ff; }
+
+    /* Start & End Screens */
+    .full-screen {
+      position: fixed; inset: 0; z-index: 100; background: #040608;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 20px; text-align: center;
+    }
+    .full-screen.hidden { display: none; }
+    .title {
+      font-size: clamp(1.5rem, 5vw, 2.6rem); color: var(--crt);
+      letter-spacing: 3px; margin: 0 0 8px;
+      text-shadow: 0 0 14px rgba(109,255,179,0.45);
+    }
+    .subtitle { color: #8ba098; font-size: clamp(0.85rem, 2.6vw, 1rem); max-width: 520px; line-height: 1.5; margin-bottom: 24px; }
+    .btn {
+      background: transparent; color: var(--crt); border: 1px solid var(--crt);
+      padding: 12px 24px; font-family: inherit; font-size: 0.95rem; font-weight: bold;
+      cursor: pointer; letter-spacing: 1px; transition: 0.15s;
+    }
+    .btn:hover, .btn:active { background: var(--crt); color: #040608; }
+    .btn.danger { color: var(--danger); border-color: var(--danger); }
+    .btn.danger:hover, .btn.danger:active { background: var(--danger); color: #fff; }
+    .btn.amber { color: var(--amber); border-color: var(--amber); }
+    .btn.amber:hover, .btn.amber:active { background: var(--amber); color: #000; }
+    .toggle-row { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; margin-top: 18px; font-size: 0.85rem; }
+    .toggle-row label { display: flex; align-items: center; gap: 6px; cursor: pointer; color: #b5c4bd; }
+
+    /* Top HUD */
+    #hud-top {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 20;
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 10px 14px; pointer-events: none;
+    }
+    .hud-pill {
+      pointer-events: auto; background: var(--panel); border: 1px solid var(--border);
+      padding: 6px 10px; font-size: 0.8rem; display: flex; align-items: center; gap: 8px;
+      backdrop-filter: blur(4px);
+    }
+    .hud-btn {
+      background: none; border: 1px solid var(--border); color: var(--text);
+      padding: 4px 8px; font-family: inherit; font-size: 0.78rem; cursor: pointer;
+    }
+    .hud-btn:active { background: var(--border); }
+    #danger-badge {
+      color: var(--danger); border-color: var(--danger); display: none;
+      animation: blink 0.7s infinite;
+    }
+    @keyframes blink { 50% { opacity: 0.25; } }
+
+    /* Bottom Navigation Bar (Mobile & Desktop friendly) */
+    #hud-bottom {
+      position: fixed; bottom: 0; left: 0; right: 0; z-index: 20;
+      display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px;
+      padding: 8px; background: linear-gradient(transparent, rgba(0,0,0,0.92));
+    }
+    .nav-btn {
+      background: var(--panel); border: 1px solid var(--border); color: var(--text);
+      padding: 10px 4px; font-family: inherit; font-size: 0.72rem; text-align: center;
+      cursor: pointer; border-radius: 2px;
+    }
+    .nav-btn.active { border-color: var(--crt); color: var(--crt); box-shadow: 0 0 8px rgba(109,255,179,0.25); }
+    .nav-btn.alert { border-color: var(--danger); color: var(--danger); animation: blink 0.8s infinite; }
+
+    /* Interactive Modal Panels */
+    #modal-panel {
+      position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      width: min(94vw, 480px); max-height: 78vh; overflow-y: auto;
+      z-index: 30; background: rgba(8, 12, 16, 0.96);
+      border: 1px solid var(--crt); padding: 16px; display: none;
+      box-shadow: 0 0 28px rgba(0,0,0,0.9);
+    }
+    #modal-panel.open { display: block; }
+    .modal-head {
+      display: flex; justify-content: space-between; align-items: center;
+      border-bottom: 1px solid var(--border); padding-bottom: 8px; margin-bottom: 12px;
+    }
+    .modal-title { color: var(--crt); font-weight: bold; font-size: 0.95rem; }
+    .close-btn { background: none; border: 1px solid var(--border); color: #fff; padding: 4px 10px; cursor: pointer; }
+
+    /* Controls inside panels */
+    .freq-display { font-size: 2rem; text-align: center; color: var(--amber); margin: 8px 0; letter-spacing: 2px; }
+    input[type="range"] { width: 100%; height: 34px; accent-color: var(--crt); cursor: pointer; }
+    .log-box {
+      background: #040709; border: 1px solid #1e2d35; padding: 10px;
+      font-size: 0.82rem; line-height: 1.5; margin: 10px 0; color: #b9e8d0;
+    }
+    .input-code {
+      width: 100%; padding: 10px; background: #000; border: 1px solid var(--crt);
+      color: var(--crt); font-family: inherit; font-size: 1.2rem; text-align: center;
+      letter-spacing: 6px; margin: 8px 0;
+    }
+    .breaker-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 12px 0; }
+    .breaker-btn {
+      padding: 16px 8px; border: 2px solid #444; background: #16181c;
+      color: #aaa; font-family: inherit; font-weight: bold; cursor: pointer;
+    }
+    .breaker-btn.on { border-color: var(--amber); color: var(--amber); background: rgba(255,179,71,0.12); }
+    .clue-item { border-left: 2px solid var(--amber); padding-left: 10px; margin-bottom: 12px; font-size: 0.82rem; line-height: 1.45; }
+    #hint-toast {
+      position: fixed; top: 54px; left: 50%; transform: translateX(-50%);
+      z-index: 45; background: rgba(255,179,71,0.15); border: 1px solid var(--amber);
+      color: var(--amber); padding: 6px 12px; font-size: 0.78rem; display: none;
+      max-width: 90vw; text-align: center;
+    }
+    .drag-tip {
+      position: fixed; bottom: 62px; left: 50%; transform: translateX
